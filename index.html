@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Artplayer | Master M3U8 HLS Tester</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/artplayer@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+
+    <style>
+        :root {
+            --bg-color: #0d0d0d;
+            --panel-bg: #1a1a1a;
+            --primary: #4A90E2;
+            --danger: #e24a4a;
+            --text: #e0e0e0;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text);
+            margin: 0;
+            padding: 30px 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 1100px;
+        }
+        .header-box {
+            background: var(--panel-bg);
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        h2 { margin-top: 0; color: #fff; font-size: 1.2rem; border-bottom: 1px solid #333; padding-bottom: 10px; margin-bottom: 15px;}
+        .input-group {
+            display: flex;
+            gap: 10px;
+        }
+        input, select {
+            flex: 1;
+            padding: 12px 15px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            background: #252525;
+            color: #fff;
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        input:focus, select:focus { border-color: var(--primary); }
+        button {
+            padding: 12px 24px;
+            border-radius: 6px;
+            border: none;
+            background: var(--primary);
+            color: #fff;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+            white-space: nowrap;
+        }
+        button:hover { background: #357ABD; }
+        
+        #external-controls {
+            display: none;
+            background: #111;
+            border: 1px solid #333;
+            border-left: 4px solid var(--primary);
+        }
+        .control-row {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            gap: 8px;
+        }
+        .control-group label {
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #aaa;
+        }
+
+        #player-wrapper {
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header-box">
+        <h2>1. Master M3U8 Source</h2>
+        <div class="input-group">
+            <input type="text" id="hlsUrl" placeholder="Enter Master .m3u8 URL..." 
+                   value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">
+            <button onclick="loadStream()">Load Player</button>
+        </div>
+    </div>
+
+    <div class="header-box" id="external-controls">
+        <h2>2. HLS Track Selectors</h2>
+        <div class="control-row">
+            <div class="control-group">
+                <label for="audioSelect">Select Audio Track</label>
+                <select id="audioSelect" onchange="forceAudioTrack()">
+                    <option value="">Waiting for stream...</option>
+                </select>
+            </div>
+            <div class="control-group">
+                <label for="subSelect">Select Subtitle Track</label>
+                <select id="subSelect" onchange="forceSubTrack()">
+                    <option value="-1">Waiting for stream...</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div id="player-wrapper"></div>
+</div>
+
+<script>
+    let art = null;
+    let globalHls = null; 
+
+    function loadStream() {
+        const urlInput = document.getElementById('hlsUrl').value.trim();
+        if (!urlInput) {
+            alert('Please enter a valid M3U8 URL.');
+            return;
+        }
+        initializePlayer(urlInput);
+    }
+
+    function initializePlayer(hlsManifestUrl) {
+        if (art) {
+            art.destroy(true);
+            art = null;
+        }
+
+        document.getElementById('external-controls').style.display = 'block';
+
+        const artOptions = {
+            container: '#player-wrapper',
+            url: hlsManifestUrl,
+            type: 'm3u8',
+            volume: 0.7,
+            autoplay: false,
+            setting: true, 
+            customType: {
+                m3u8: function (video, url, artInstance) {
+                    if (Hls.isSupported()) {
+                        if (artInstance.hls) artInstance.hls.destroy();
+                        
+                        const hls = new Hls({
+                            renderTextTracksNatively: true
+                        });
+                        globalHls = hls; 
+                        
+                        hls.loadSource(url);
+                        hls.attachMedia(video);
+                        artInstance.hls = hls;
+                        
+                        artInstance.on('destroy', () => hls.destroy());
+
+                        // When manifest is parsed, text/audio tracks are available
+                        hls.on(Hls.Events.MANIFEST_PARSED, function () {
+                            updateAudioTracks();
+                            updateSubtitleTracks();
+                        });
+
+                        // Re-trigger if playlists dynamically update
+                        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, updateAudioTracks);
+                        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, updateSubtitleTracks);
+                        
+                    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                        // For Native Apple Safari
+                        video.src = url;
+                    }
+                }
+            }
+        };
+
+        art = new Artplayer(artOptions);
+    }
+
+    // --- TRACK POPULATION METHODS ---
+
+    function updateAudioTracks() {
+        const audioSelect = document.getElementById('audioSelect');
+        audioSelect.innerHTML = '';
+        
+        if (globalHls && globalHls.audioTracks && globalHls.audioTracks.length > 0) {
+            globalHls.audioTracks.forEach((track, index) => {
+                const opt = document.createElement('option');
+                opt.value = index;
+                opt.text = track.name || track.language || `Audio Track ${index + 1}`;
+                
+                if (index === globalHls.audioTrack) {
+                    opt.selected = true;
+                }
+                
+                audioSelect.appendChild(opt);
+            });
+            audioSelect.disabled = false;
+        } else {
+            audioSelect.innerHTML = '<option value="">No multiple audio tracks found</option>';
+            audioSelect.disabled = true;
+        }
+    }
+
+    function updateSubtitleTracks() {
+        const subSelect = document.getElementById('subSelect');
+        subSelect.innerHTML = '<option value="-1">Disabled</option>';
+        
+        if (globalHls && globalHls.subtitleTracks && globalHls.subtitleTracks.length > 0) {
+            globalHls.subtitleTracks.forEach((track, index) => {
+                const opt = document.createElement('option');
+                opt.value = index; 
+                opt.text = track.name || track.language || `Subtitle Track ${index + 1}`;
+                
+                if (index === globalHls.subtitleTrack) {
+                    opt.selected = true;
+                }
+                
+                subSelect.appendChild(opt);
+            });
+            subSelect.disabled = false;
+        } else {
+            subSelect.innerHTML = '<option value="-1">No subtitles found in M3U8</option>';
+            subSelect.disabled = true;
+        }
+    }
+
+    // --- TRACK SWITCH METHODS ---
+
+    function forceAudioTrack() {
+        if (globalHls) {
+            const audioSelect = document.getElementById('audioSelect');
+            const selectedIndex = parseInt(audioSelect.value, 10);
+            
+            globalHls.audioTrack = selectedIndex;
+            console.log("Switched HLS Audio Track to Index:", selectedIndex);
+        }
+    }
+
+    function forceSubTrack() {
+        if (globalHls) {
+            const subSelect = document.getElementById('subSelect');
+            const selectedIndex = parseInt(subSelect.value, 10);
+            
+            globalHls.subtitleTrack = selectedIndex;
+            console.log("Switched HLS Subtitle Track to Index:", selectedIndex);
+        }
+    }
+</script>
+
+</body>
+</html>
